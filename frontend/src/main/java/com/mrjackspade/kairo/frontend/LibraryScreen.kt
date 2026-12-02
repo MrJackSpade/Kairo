@@ -79,7 +79,9 @@ class LibraryScreen<T : LibraryItem>(
     var openMenuAction: () -> Unit = {}
     /** A new entry list is on screen; [showEntries] publishes it from a worker. */
     var entriesPublished: () -> Unit = {}
-    private val list = ListView(context).testId("library.list")
+    private val list = ListView(context).testId("library.list", "0")
+    /** How many entry lists were published, the list's test key: the UI tests wait for a refresh's. */
+    private var publishedLists = 0
     /** The list, pulled down at its top to refresh; the disc stays while the scan it started runs. */
     private val pull = PullRefresh(context, list) {
         pullRefresh()
@@ -624,6 +626,7 @@ class LibraryScreen<T : LibraryItem>(
             val refreshed = allEntries.firstOrNull { it.id == page.entryId }
             if (refreshed == null) closeDetail() else page.show(refreshed)
         }
+        list.testId("library.list", (++publishedLists).toString())
         entriesPublished()
     }
     /** Used by the debug ADB selector after cached entries or a scan arrive. */

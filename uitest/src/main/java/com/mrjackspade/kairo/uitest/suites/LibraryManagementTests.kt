@@ -31,15 +31,12 @@ abstract class LibraryManagementTests : KairoUiTest() {
      */
     @Test
     fun aRefreshLeavesAScrolledListWhereItIs() {
-        screens.documents.move(app.bootGameFile, spare)
         val library = screens.completeFirstRun().waitForGame(app.otherGame)
         val scrolled = library.scrollToEnd()
         assumeTrue("${app.name}'s library fits on one screen", scrolled > 0)
-        val rows = library.rowCount()
-        screens.documents.move(spare, app.bootGameFile)
+        val published = library.publishedLists()
         library.openMenu().find(By.item("f-refresh")).tap()
-        // The game Refresh finds is in the list once a refresh has published it.
-        driver.waitUntil("Refresh to list ${app.bootGameFile}") { library.rowCount() > rows }
+        library.awaitPublishAfter(published)
         driver.awaitUiFrames()
         expect.equal("the first row shown after the refresh", scrolled, library.firstShownRow())
     }

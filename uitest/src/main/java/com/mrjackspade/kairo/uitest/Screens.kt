@@ -1,5 +1,6 @@
 package com.mrjackspade.kairo.uitest
 
+import com.mrjackspade.kairo.frontend.TestAttributes
 import android.view.KeyEvent
 
 /**
@@ -260,8 +261,13 @@ class Library(private val driver: Driver, private val app: AppUnderTest) {
     /** The position of the first row the list shows. */
     fun firstShownRow(): Int = driver.onMain { listView().firstVisiblePosition }
 
-    /** How many rows the list holds: games and group headers. */
-    fun rowCount(): Int = driver.onMain { listView().adapter.count }
+    /** How many entry lists the library has published (the list's test key), for [awaitPublishAfter]. */
+    fun publishedLists(): Int = driver.onMain { checkNotNull(TestAttributes.key(listView())) { "The list has no test key" }.toInt() }
+
+    /** Waits until the library published an entry list after the [before]-th and no scan runs. */
+    fun awaitPublishAfter(before: Int) {
+        driver.waitUntil("the library to publish its games again") { publishedLists() > before && !scanning.exists() }
+    }
 
     /** Scrolls the list a screen down; false when it was at its end. */
     private fun scrollDown(): Boolean = driver.onMain {
