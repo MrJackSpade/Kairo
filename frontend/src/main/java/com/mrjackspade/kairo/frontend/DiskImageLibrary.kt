@@ -143,6 +143,12 @@ class DiskImageLibrary(private val context: Context, private val format: Format,
          */
         val programs: Set<String> = emptySet(),
         /**
+         * Kinds that are read-only memory, never expected to change: cartridges, CD-ROMs. A working
+         * copy of one is checked against its content ID as it is made. Every other kind (floppies,
+         * hard disks, tapes, programs) is a medium the player may change, and is played as it is now.
+         */
+        val readOnly: Set<String> = emptySet(),
+        /**
          * The kind of a track-data file no descriptor reads, from its first [PROBE_BYTES] bytes and
          * its size, or null for none: a floppy image a dump named like track data, such as an FM
          * Towns boot disk kept as .bin beside its CD (KairoTowns#103). It decides by content alone.
@@ -153,6 +159,7 @@ class DiskImageLibrary(private val context: Context, private val format: Format,
             require(kinds.values.all { it in labels && it in maxBytes })
             require(data.keys.all { it in kinds } && supersededBy.keys.all { it in kinds })
             require(programs.all { it in kinds.values })
+            require(readOnly.all { it in kinds.values })
         }
         fun extension(name: String): String = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
         fun kind(name: String): String? = kinds[extension(name)]
@@ -570,8 +577,9 @@ class DiskImageLibrary(private val context: Context, private val format: Format,
 
     /**
      * Returns the app-private working image for this entry, copying it from its source the first
-     * time. The copy is verified against the entry's content ID. A descriptor's track data is copied
-     * beside it, under the name the core derives from the descriptor's.
+     * time, as the source is now. A read-only medium's copy is verified against the entry's content
+     * ID (Format.readOnly); any other is played as it is, changed since the scan or not. A
+     * descriptor's track data is copied beside it, under the name the core derives from the descriptor's.
      */
     @Synchronized override fun prepare(entry: DiskImageEntry, cancelled: AtomicBoolean, progress: (String) -> Unit): File {
         require(entry.playable) { "This entry is not ready to launch" }
@@ -613,7 +621,7 @@ class DiskImageLibrary(private val context: Context, private val format: Format,
                 }
             }
             partials.forEach(DurableFiles::sync)
-            if (format.isChd(entry.displayName)) verifyChd(entry, partials.single(), cancelled)
+            if (format.isChd(entry.displayName) && readOnly(entry)) verifyChd(entry, partials.single(), cancelled)
             if (descriptor) DurableFiles.sync(partialDescriptor)
             for (partial in partials) require(partial.renameTo(File(partial.parentFile, partial.name.removeSuffix(".part")))) {
                 "Unable to save working disk image"
@@ -648,7 +656,7 @@ class DiskImageLibrary(private val context: Context, private val format: Format,
 
     /**
      * Copies [pieces] (each opened when its turn comes, with its CRC-32 from an archive or -1) into
-     * [targets]' partial files, checking them together against [entry]'s content ID.
+     * [targets]' partial files, checking them together against [entry]'s content ID when it is read-only.
      */
     private fun copyPieces(entry: DiskImageEntry, targets: List<File>, cancelled: AtomicBoolean,
                            pieces: List<Pair<() -> InputStream, Long>>) {
@@ -658,6 +666,14 @@ class DiskImageLibrary(private val context: Context, private val format: Format,
                 copyVerified(entry, input, pieces.single().second, cancelled, output)
             }
         }
+        if (!readOnly(entry)) {
+            for ((target, piece) in targets.zip(pieces)) piece.first().use { input ->
+                File(target.parentFile, "${target.name}.part").outputStream().use { output ->
+                    copyChecked(input, -1, piece.second, cancelled, output)
+                }
+            }
+            return
+        }
         val hash = ContentHash(kindOf(entry), entry.imageSize, cancelled)
         for ((target, piece) in targets.zip(pieces)) piece.first().use { input ->
             File(target.parentFile, "${target.name}.part").outputStream().use { output -> hash.add(input, piece.second, output) }
@@ -666,8 +682,8 @@ class DiskImageLibrary(private val context: Context, private val format: Format,
     }
 
     /**
-     * The working copy of a program's folder, made the first time: the program, verified against
-     * its content ID, and every file of its folder at its place in it. Returns the program's copy.
+     * The working copy of a program's folder, made the first time from its source as it is now:
+     * the program and every file of its folder at its place in it. Returns the program's copy.
      */
     private fun prepareProgram(entry: DiskImageEntry, cancelled: AtomicBoolean, progress: (String) -> Unit): File {
         val folder = programFolder(entry)
@@ -725,8 +741,16 @@ class DiskImageLibrary(private val context: Context, private val format: Format,
     /** The kind [entry] was hashed as; an entry being prepared has its content ID. */
     private fun kindOf(entry: DiskImageEntry): String = entry.kind ?: error("${entry.displayName} has no content ID")
 
+    /** Whether [entry] is read-only memory, which is not expected to change (Format.readOnly). */
+    private fun readOnly(entry: DiskImageEntry) = kindOf(entry) in format.readOnly
+
+    /**
+     * Copies [input], [entry]'s medium (with its archive CRC-32 [crc], or -1), into [output]: a
+     * read-only medium checked against its content ID, any other as it is now.
+     */
     private fun copyVerified(entry: DiskImageEntry, input: InputStream, crc: Long, cancelled: AtomicBoolean,
                              output: OutputStream) {
+        if (!readOnly(entry)) return copyChecked(input, -1, crc, cancelled, output)
         // A CHD's ID is its disc image's, read from the whole copy: prepare verifies it (verifyChd).
         if (format.isChd(entry.displayName)) return copyChecked(input, entry.imageSize, crc, cancelled, output)
         require(contentId(input, entry.imageSize, crc, cancelled, kindOf(entry), output) == entry.contentId) {
@@ -734,7 +758,7 @@ class DiskImageLibrary(private val context: Context, private val format: Format,
         }
     }
 
-    /** Copies [input] whole, checking its size and, from an archive, its CRC-32. */
+    /** Copies [input] whole, checking its size ([size], -1 for none) and, from an archive, its CRC-32. */
     private fun copyChecked(input: InputStream, size: Long, crc: Long, cancelled: AtomicBoolean, output: OutputStream) {
         val check = CRC32()
         val buffer = ByteArray(64 * 1024)
@@ -810,7 +834,9 @@ class DiskImageLibrary(private val context: Context, private val format: Format,
 
     private fun sourceOf(entry: DiskImageEntry): Source {
         require(entry.zipEntry != null) { "${entry.displayName} is not in an archive" }
-        return Source(Uri.parse(entry.uri), entry.path, entry.sourceSize, entry.sourceModified)
+        // The archive as it is now (size -1): one changed since the scan is read as it is. A
+        // read-only medium in it is still checked against its content ID as it is copied.
+        return Source(Uri.parse(entry.uri), entry.path, -1, entry.sourceModified)
     }
 
     /**
