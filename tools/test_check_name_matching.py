@@ -19,6 +19,10 @@ CLEAN = '''
 val drive = CatalogSetting.Drive("bootDisk", UiText.res(R.string.boot_disk))
 val image = files.filter { it.name.endsWith(".d88", true) }
 /* the boot disk is named by the catalog */ val id = game.mediaId("bootDisk")
+if (left < 5) throw IOException("Header block ends inside a piece")
+'''
+SIDE_NAME = '''
+val flip = media.firstOrNull { it.path.endsWith("Disk1_SideB.d88") }
 '''
 
 
@@ -43,6 +47,10 @@ class CheckNameMatchingTest(unittest.TestCase):
     def test_the_variant_name_fails(self):
         findings, _ = self.findings(VARIANT_NAME)
         self.assertEqual(len(findings), 2)
+
+    def test_a_side_in_a_name_fails_a_word_ending_in_side_passes(self):
+        findings, _ = self.findings(SIDE_NAME)
+        self.assertIn("a disk-number, side or boot-disk pattern", [finding.split(": ")[1] for finding in findings])
 
     def test_ids_extensions_comments_and_tools_pass(self):
         self.assertEqual(self.findings(CLEAN), ([], []))

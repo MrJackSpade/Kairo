@@ -28,7 +28,7 @@ RULES = [
                                    r"(?:contains|startsWith|endsWith|equals|matches)\(")),
     ("a name given to a regex", re.compile(r"\.(?:containsMatchIn|matchEntire|matches|find|findAll)\([^)]*" + NAME)),
     ("a disk-number, side or boot-disk pattern", re.compile(
-        r'"(?:[^"\\]|\\.)*(?i:disk[\s_\-\\\[\]sd*?.]*(?:\d|\\d)|side[\s_\-\\\[\]s*?]*(?:[ab]\b|\[ab\])|\(boot|boot[\s_\-\\\[\]s*?]+dis[kc])(?:[^"\\]|\\.)*"')),
+        r'"(?:[^"\\]|\\.)*(?i:disk[\s_\-\\\[\]sd*?.]*(?:\d|\\d)|(?<![a-z])side[\s_\-\\\[\]s*?]*(?:[ab]\b|\[ab\])|\(boot|boot[\s_\-\\\[\]s*?]+dis[kc])(?:[^"\\]|\\.)*"')),
     ("a record picked by a name", re.compile(r"\b(?:opt|get)JSON(?:Object|Array)\([^)]*\b(?:fileName|displayName|title|folderName|variantName)\b|\bvariantName\b")),
 ]
 
