@@ -108,13 +108,15 @@ class Pictures internal constructor(private val driver: Driver) {
      * it again a few frames after its load (the game runs on from it at once), where one saved as the
      * whole screen changes may not (KairoMSX#63). A game that animates in place holds within the
      * tolerance its pictures are compared with; asking for the very same picture never ends for it.
+     * The picture must be drawn ([Picture.drawn]): a blank screen between scenes holds too, but the
+     * scene after it may come a frame after the load (Kairo68's boot game, black before its title).
      */
     fun awaitSteadyGame(frames: Long, tolerance: Double) {
         var last = captureGame()
-        driver.waitUntil("the game's picture to hold for $frames frames") {
+        driver.waitUntil("the game's drawn picture to hold for $frames frames") {
             driver.waitFrames(frames)
             val now = captureGame()
-            (now.difference(last) < tolerance).also { last = now }
+            (now.drawn() && last.drawn() && now.difference(last) < tolerance).also { last = now }
         }
     }
 
