@@ -1,7 +1,7 @@
 package com.mrjackspade.kairo.uitest
 
-import com.mrjackspade.kairo.frontend.TestAttributes
 import android.view.KeyEvent
+import com.mrjackspade.kairo.frontend.TestAttributes
 
 /**
  * The app's screens as page objects: each method is something a player does or sees. They use
