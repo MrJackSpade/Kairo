@@ -110,13 +110,17 @@ class Pictures internal constructor(private val driver: Driver) {
      * tolerance its pictures are compared with; asking for the very same picture never ends for it.
      * The picture must be drawn ([Picture.drawn]): a blank screen between scenes holds too, but the
      * scene after it may come a frame after the load (Kairo68's boot game, black before its title).
+     * And the core must be done loading ("core.loading"): a machine loading from its disk runs flat
+     * out, so a state saved during a load (Gemcell's desktop while it loads, KairoST#97) finishes
+     * that load, hundreds of frames, before a picture can be taken after its load.
      */
     fun awaitSteadyGame(frames: Long, tolerance: Double) {
         var last = captureGame()
-        driver.waitUntil("the game's drawn picture to hold for $frames frames") {
+        driver.waitUntil("the game's drawn picture to hold for $frames frames, with no load running") {
             driver.waitFrames(frames)
             val now = captureGame()
-            (now.drawn() && last.drawn() && now.difference(last) < tolerance).also { last = now }
+            val loading = driver.probeNow().details["core.loading"] == "1"
+            (!loading && now.drawn() && last.drawn() && now.difference(last) < tolerance).also { last = now }
         }
     }
 
