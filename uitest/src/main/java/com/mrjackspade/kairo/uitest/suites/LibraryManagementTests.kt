@@ -2,6 +2,7 @@ package com.mrjackspade.kairo.uitest.suites
 
 import com.mrjackspade.kairo.uitest.By
 import com.mrjackspade.kairo.uitest.KairoUiTest
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 /**
@@ -21,6 +22,26 @@ abstract class LibraryManagementTests : KairoUiTest() {
         screens.documents.move(spare, app.bootGameFile)
         library.openMenu().find(By.item("f-refresh")).tap()
         expect.that("Refresh lists ${app.bootGameFile}", library.entryFrom(app.bootGameEntryFile).exists())
+    }
+
+    /**
+     * A refresh leaves the list where a finger scrolled it. Each refresh used to bring the selection
+     * back into view, the top of a library nothing was picked in, so a game scrolled to went away
+     * before it could be tapped (Kairo88's tape test, whenever the scan's last games came in late).
+     */
+    @Test
+    fun aRefreshLeavesAScrolledListWhereItIs() {
+        screens.documents.move(app.bootGameFile, spare)
+        val library = screens.completeFirstRun().waitForGame(app.otherGame)
+        val scrolled = library.scrollToEnd()
+        assumeTrue("${app.name}'s library fits on one screen", scrolled > 0)
+        val rows = library.rowCount()
+        screens.documents.move(spare, app.bootGameFile)
+        library.openMenu().find(By.item("f-refresh")).tap()
+        // The game Refresh finds is in the list once a refresh has published it.
+        driver.waitUntil("Refresh to list ${app.bootGameFile}") { library.rowCount() > rows }
+        driver.awaitUiFrames()
+        expect.equal("the first row shown after the refresh", scrolled, library.firstShownRow())
     }
 
     @Test

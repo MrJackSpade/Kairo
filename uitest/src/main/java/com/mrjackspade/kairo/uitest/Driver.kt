@@ -97,6 +97,23 @@ class Driver(val instrumentation: Instrumentation, val log: TestLog) {
     fun idle() = instrumentation.runOnMainSync {}
 
     /**
+     * Waits until the main thread has begun [count] more frames: a layout or scroll the views were
+     * told of before has been drawn by the last of them.
+     */
+    fun awaitUiFrames(count: Int = 2) {
+        val left = java.util.concurrent.atomic.AtomicInteger(count)
+        onMain {
+            val choreographer = android.view.Choreographer.getInstance()
+            choreographer.postFrameCallback(object : android.view.Choreographer.FrameCallback {
+                override fun doFrame(frameTimeNanos: Long) {
+                    if (left.decrementAndGet() > 0) choreographer.postFrameCallback(this)
+                }
+            })
+        }
+        waitUntil("the screen to draw $count frames") { left.get() <= 0 }
+    }
+
+    /**
      * How many times the app's windows were laid out over [millis] of the test thread's time. A
      * settled page is laid out only when something on it changes.
      */

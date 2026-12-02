@@ -150,12 +150,13 @@ class MenuCrawler(
             Intent.ACTION_GET_CONTENT, Intent.ACTION_CREATE_DOCUMENT, Intent.ACTION_VIEW, Intent.ACTION_SEND)
 
         private val DESTRUCTIVE = Regex("exit|delete|remove|reset|restart|uninstall|recheck|catalogs|images|clear|" +
-            "^slot|^f-library$|^play$|^command$|^layout:|^footer:save$|^done$", RegexOption.IGNORE_CASE)
+            "^slot|^f-library$|^play$|^command$|^layout:|^footer:save$|^(footer:)?done$", RegexOption.IGNORE_CASE)
 
         /**
          * Destructive, slow or network items, options (picking one changes a setting: a choice's o:
          * rows and a scaling anchor's a: squares) and the buttons that commit a page's changes and
-         * close it (a mapping's Save, an arrangement's Done). A pick closes its page a moment later
+         * close it (a mapping's Save, an arrangement's Done, a text page's Done: New game's Create
+         * makes the game and starts it). A pick closes its page a moment later
          * (ScalingAnchor.pick), so a crawl that picked raced that close.
          */
         fun skipByDefault(item: String): Boolean =

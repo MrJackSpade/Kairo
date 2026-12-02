@@ -241,16 +241,35 @@ class Library(private val driver: Driver, private val app: AppUnderTest) {
                 val key = row.keyNow() ?: return@forEach
                 seen.getOrPut(key) { Entry(key, row.find(By.id("title")).text(), row.find(By.id("detail")).text()) }
             }
-            val moved = driver.onMain {
-                val view = driver.resolve(listOf(By.id("library.list"))).last() as android.widget.AbsListView
-                view.canScrollList(1).also { if (it) view.scrollListBy(view.height * 4 / 5) }
-            }
+            val moved = scrollDown()
             driver.idle()
             if (!moved) break
         }
         driver.log.step("entries", "${seen.size} entries", mapOf("titles" to seen.values.joinToString(" | ") { it.title }))
         return seen.values.toList()
     }
+
+    /** Scrolls the list to its end, as a finger leaves it; returns the first row it then shows. */
+    fun scrollToEnd(): Int {
+        driver.log.step("scroll", "id=library.list to its end")
+        while (scrollDown()) driver.idle()
+        driver.awaitUiFrames()
+        return firstShownRow()
+    }
+
+    /** The position of the first row the list shows. */
+    fun firstShownRow(): Int = driver.onMain { listView().firstVisiblePosition }
+
+    /** How many rows the list holds: games and group headers. */
+    fun rowCount(): Int = driver.onMain { listView().adapter.count }
+
+    /** Scrolls the list a screen down; false when it was at its end. */
+    private fun scrollDown(): Boolean = driver.onMain {
+        val view = listView()
+        view.canScrollList(1).also { if (it) view.scrollListBy(view.height * 4 / 5) }
+    }
+
+    private fun listView() = driver.resolve(listOf(By.id("library.list"))).last() as android.widget.AbsListView
 
     class Entry(val key: String, val title: String, val file: String) {
         /** Whether this entry is listed from [file], a path below the games folder (By.fromFile). */

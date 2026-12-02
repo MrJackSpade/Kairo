@@ -613,14 +613,13 @@ class LibraryScreen<T : LibraryItem>(
         reportedSelection = "none"
         resetSearchIndex()
         val query = search.text.toString().trim()
+        // A refresh (the scan's last games, the visibility pass after it) is a change the player did
+        // not make: neither the row it selects here nor its publish moves a list a finger scrolled.
+        val follow = followsSelection
         // Until the search reruns, results must not offer games that left the library.
-        if (query.isNotEmpty()) publishFilter(query, entries.mapNotNull { current[it.id] }, null)
-        applyFilter()
-        // A controller's selection is what the list shows, so the list follows it. A finger scrolls
-        // the list itself: a refresh (the scan's last games, the visibility pass after it) keeps that
-        // place, as ListView does through a data change, rather than throwing it back to the
-        // selection, the top for a library nothing was picked in (Kairo88's tape game scrolled away).
-        if (!list.isInTouchMode) rows.rowAfterRefresh()?.let(list::setSelection)
+        if (query.isNotEmpty()) publishFilter(query, entries.mapNotNull { current[it.id] }, null, follow)
+        applyFilter(follow)
+        if (follow) rows.rowAfterRefresh()?.let(list::setSelection)
         detailPage?.let { page ->
             val refreshed = allEntries.firstOrNull { it.id == page.entryId }
             if (refreshed == null) closeDetail() else page.show(refreshed)
@@ -696,7 +695,8 @@ class LibraryScreen<T : LibraryItem>(
         updateSelectionHighlight()
     }
 
-    private fun focusGames() {
+    /** The game list takes the focus; [moved] when the player moved it there, else see [followSelection]. */
+    private fun focusGames(moved: Boolean = true) {
         headerSelection = -1
         headerRow.forEach { it.isSelected = false }
         tasks.stopButton.isSelected = false
@@ -704,12 +704,12 @@ class LibraryScreen<T : LibraryItem>(
         isFocusableInTouchMode = true
         requestFocus()
         updateSelectionHighlight()
-        requestSelectionVisibility()
+        if (moved) requestSelectionVisibility() else followSelection()
     }
 
     /** Back on the library after its pages close: the game list or header as it was. */
     private fun restoreFocus() {
-        if (headerSelection >= 0) focusHeader(headerSelection) else focusGames()
+        if (headerSelection >= 0) focusHeader(headerSelection) else focusGames(moved = false)
     }
 
     fun moveHeaderSelection(delta: Int) {
@@ -731,6 +731,21 @@ class LibraryScreen<T : LibraryItem>(
         selectionVisibilityPending = true
         keepSelectionVisible()
         list.invalidate()
+    }
+
+    /**
+     * Whether the list follows the selection when the library changes under it (a refresh, a game's
+     * record arriving, pages closing over it, a session ending) rather than by the player moving the
+     * selection. A controller's selection is what the list shows, so it follows. A finger scrolls the
+     * list itself, and a change it did not make leaves the list where it was, as ListView does through
+     * a data change, rather than throwing it back to the selection, the top for a library nothing was
+     * picked in: a game scrolled to went away before it could be tapped (Kairo88's tape test).
+     */
+    private val followsSelection: Boolean get() = !list.isInTouchMode
+
+    /** Brings the selection into view after a change the player did not make, when the list follows it. */
+    private fun followSelection() {
+        if (followsSelection) requestSelectionVisibility()
     }
 
     /** Selection only changes activation, not row data. Rebinding the whole viewport
@@ -864,16 +879,17 @@ class LibraryScreen<T : LibraryItem>(
         }
     }
 
-    private fun applyFilter() {
+    /** Shows the games the search matches; with [follow], the list then brings the selection into view. */
+    private fun applyFilter(follow: Boolean = true) {
         val query = search.text.toString().trim()
         if (query.isNotEmpty()) {
-            searchIndex.search(query) { matches -> publishFilter(query, matches, null) }
+            searchIndex.search(query) { matches -> publishFilter(query, matches, null, follow) }
             return
         }
         searchIndex.cancelQuery()
         // CONTINUE repeats the last-played game; it keeps its place in ALL GAMES.
         val pinned = pinnedId?.let { id -> allEntries.firstOrNull { it.id == id } }
-        publishFilter(query, pinned?.let { game -> listOf(game) + allEntries } ?: allEntries, pinned)
+        publishFilter(query, pinned?.let { game -> listOf(game) + allEntries } ?: allEntries, pinned, follow)
     }
 
     private fun currentPinnedId(): String? =
@@ -895,13 +911,13 @@ class LibraryScreen<T : LibraryItem>(
         } }
     }
 
-    private fun publishFilter(query: String, matches: List<T>, pinned: T?) {
+    private fun publishFilter(query: String, matches: List<T>, pinned: T?, follow: Boolean) {
         val keep = rows.publish(matches, pinned)
         updateEmptyState()
         adapter.notifyDataSetChanged()
         // ListView keeps the row it was last told to select for its next layout (LibraryRows).
         keep?.let(list::setSelection)
-        requestSelectionVisibility()
+        if (follow) requestSelectionVisibility()
         notifySelection()
     }
 
@@ -916,7 +932,7 @@ class LibraryScreen<T : LibraryItem>(
     /** Reannounce a cached selection when the library returns after gameplay.
      * The companion display may have cleared its game information while hidden. */
     fun reannounceSelection() {
-        requestSelectionVisibility()
+        followSelection()
         val entry = entries.getOrNull(selectedIndex)
         reportedSelection = entry?.id
         selectionChanged(entry)

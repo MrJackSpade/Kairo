@@ -29,14 +29,44 @@ class Picture(val bitmap: Bitmap) {
     /** How many colours the sampled pixels use: 1 for a blank screen, more for a picture. */
     fun distinctColors(): Int = sample().toSet().size
 
-    /** The share of sampled pixels that differ clearly from [other]: 0 for the same picture. */
+    /**
+     * The share of the picture's cells (a [GRID] by [GRID] split) whose average colour differs clearly
+     * from [other]'s: 0 for the same picture. Cells, not single pixels: a point every few pixels
+     * lands on one colour of a dither, so a dithered picture and a plain one in that colour looked
+     * the same (Thunder Force's terrain and its blank blue playfield, Kairo88's slot test).
+     */
     fun difference(other: Picture): Double {
         require(bitmap.width == other.bitmap.width && bitmap.height == other.bitmap.height) {
             "Pictures of different sizes: ${bitmap.width}x${bitmap.height} and ${other.bitmap.width}x${other.bitmap.height}"
         }
-        return sample().zip(other.sample()).count { (a, b) ->
-            abs(Color.red(a) - Color.red(b)) + abs(Color.green(a) - Color.green(b)) + abs(Color.blue(a) - Color.blue(b)) > 48
+        val mine = cells
+        val theirs = other.cells
+        return (0 until samples).count { cell ->
+            val at = cell * 3
+            abs(mine[at] - theirs[at]) + abs(mine[at + 1] - theirs[at + 1]) + abs(mine[at + 2] - theirs[at + 2]) > 48
         }.toDouble() / samples
+    }
+
+    /** Each cell's average red, green and blue, row by row. */
+    private val cells: IntArray by lazy {
+        val width = bitmap.width
+        val height = bitmap.height
+        val sums = LongArray(samples * 3)
+        val counts = IntArray(samples)
+        val line = IntArray(width)
+        for (y in 0 until height) {
+            bitmap.getPixels(line, 0, width, 0, y, width, 1)
+            val row = y * GRID / height
+            for (x in 0 until width) {
+                val cell = row * GRID + x * GRID / width
+                val pixel = line[x]
+                sums[cell * 3] += Color.red(pixel).toLong()
+                sums[cell * 3 + 1] += Color.green(pixel).toLong()
+                sums[cell * 3 + 2] += Color.blue(pixel).toLong()
+                counts[cell]++
+            }
+        }
+        IntArray(samples * 3) { (sums[it] / counts[it / 3]).toInt() }
     }
 
     private val samples = GRID * GRID
