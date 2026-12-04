@@ -40,6 +40,17 @@ internal object GogScript {
             }
         }
 
+        // The files GOG's setup copies into the program's folder itself (`__support/app`), whatever
+        // its scripts do: the DOSBox configurations a game's play tasks name, in Ultima VII's setup 1.0.
+        for (member in files.values.toList()) {
+            val relative = under(member.name, "$SUPPORT/app") ?: continue
+            files[key(relative)] = member.renamed(relative)
+        }
+        for (folder in folders.values.toList()) {
+            val relative = under(folder, "$SUPPORT/app") ?: continue
+            folders.putIfAbsent(key(relative), relative)
+        }
+
         // The game's default saves: placed where the game has no file of its own by that name.
         for (member in files.values.toList()) {
             val relative = under(member.name, "$SUPPORT/save") ?: continue

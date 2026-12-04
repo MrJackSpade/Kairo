@@ -38,7 +38,11 @@ class InnoSetupInstaller private constructor(
     /** The files it installs into the program's folder, by path from it, in the order it stores them. */
     val members: List<Member>,
     /** The folders it makes there, empty ones too, by path from it. */
-    val directories: List<String>
+    val directories: List<String>,
+    /** The shortcuts it makes to files in the program's folder, in the order it makes them. */
+    val shortcuts: List<Shortcut>,
+    /** The program's name as the installer gives it ([title]). */
+    val title: String?
 ) : Closeable {
     /** A file: its [name] (path from the program's folder, `/` between folders) and [size]. */
     class Member internal constructor(val name: String, val size: Long,
@@ -47,9 +51,16 @@ class InnoSetupInstaller private constructor(
         internal fun renamed(name: String) = Member(name, size, locations, checksum)
     }
 
+    /**
+     * A shortcut: its [name], the file it starts ([target], from the program's folder), its
+     * [arguments] (the program's folder in them as a path from [folder]), and the folder it starts in
+     * ([folder], from the program's folder; null for the target's own).
+     */
+    data class Shortcut(val name: String, val target: String, val arguments: String, val folder: String?)
+
     /** This installer's files and folders as [members] and [directories]: what its install leaves (GogScript). */
     internal fun with(members: List<Member>, directories: List<String>) =
-        InnoSetupInstaller(slices, version, languages, members, directories)
+        InnoSetupInstaller(slices, version, languages, members, directories, shortcuts, title)
 
     /** One file of the installer: the program or a slice. */
     class Part(val channel: FileChannel, val closeable: Closeable)
@@ -524,13 +535,16 @@ class InnoSetupInstaller private constructor(
             /** Whether GOG made it (its publisher or a URL is GOG's), so GOG's install steps apply. */
             val gog: Boolean,
             /** The paths it installs into the program's folder, every language's, before GOG's script runs. */
-            val names: List<String>
+            val names: List<String>,
+            /** The shortcuts it makes to files in the program's folder, every language's. */
+            val shortcuts: List<Shortcut>
         )
 
         /** [program]'s [Listing] (its file name [programName]); fails as [open] does. */
         fun listing(program: FileChannel, programName: String): Listing {
             val loaded = setup(program, programName)
-            return Listing(loaded.gog, Selection.select(loaded.info, null).first.map { it.name })
+            val selected = Selection.select(loaded.info, null)
+            return Listing(loaded.gog, selected.members.map { it.name }, selected.shortcuts)
         }
 
         /**
@@ -571,13 +585,26 @@ class InnoSetupInstaller private constructor(
                 val chosen = language(info.languageNames)
                 require(chosen == null || chosen in info.languageNames) { "$chosen is not one of the installer's languages" }
                 val selection = Selection.select(info, chosen)
-                val installer = InnoSetupInstaller(slices, loaded.line, info.languageNames, selection.first, selection.second)
+                val installer = InnoSetupInstaller(slices, loaded.line, info.languageNames, selection.members,
+                    selection.directories, selection.shortcuts, title(info.appName, info.defaultDirName))
                 return if (loaded.gog) GogScript.apply(installer, chosen) else installer
             } catch (failure: Throwable) {
                 val closing: Closeable = slices ?: program.closeable
                 runCatching { closing.close() }.exceptionOrNull()?.let(failure::addSuppressed)
                 throw failure
             }
+        }
+
+        /**
+         * The program's name from its installer's [appName] (AppName), else the last folder of the
+         * folder it installs to by default ([defaultDirName], DefaultDirName: `{sd}\GOG Games\Darklands`);
+         * null when neither gives one. A name holding a constant (`{cm:AppName}`) is known only as
+         * Setup runs, so it gives none; `{{` is a brace.
+         */
+        internal fun title(appName: String, defaultDirName: String): String? {
+            fun literal(text: String) = text.trim().takeIf { it.isNotEmpty() && '{' !in it.replace("{{", "") }
+                ?.replace("{{", "{")
+            return literal(appName) ?: literal(defaultDirName.trimEnd('\\', '/').substringAfterLast('\\').substringAfterLast('/'))
         }
 
         private class LoaderTable(val headerOffset: Long, val dataOffset: Long)

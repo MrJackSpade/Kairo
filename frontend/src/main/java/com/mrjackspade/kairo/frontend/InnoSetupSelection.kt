@@ -13,11 +13,15 @@ import java.util.Locale
  * only `{app}` is installed; a GOG Galaxy script or a language condition that cannot be read fails.
  */
 internal object Selection {
+    /** What a setup installs into `{app}`: its files, its folders and its shortcuts to files there. */
+    class Selected(val members: List<InnoSetupInstaller.Member>, val directories: List<String>,
+                   val shortcuts: List<InnoSetupInstaller.Shortcut>)
+
     /**
-     * The files and folders [setup] installs into `{app}`: those of [language] (every language's,
-     * for null). A GOG setup's data is read as its Galaxy scripts give it first (Galaxy.apply).
+     * The files, folders and shortcuts [setup] installs into `{app}`: those of [language] (every
+     * language's, for null). A GOG setup's data is read as its Galaxy scripts give it first (Galaxy.apply).
      */
-    fun select(setup: Setup, language: String?): Pair<List<InnoSetupInstaller.Member>, List<String>> {
+    fun select(setup: Setup, language: String?): Selected {
         val directories = LinkedHashMap<String, String>()
         for (directory in setup.directories) {
             if (directory.deleteAfterInstall || !matches(language, directory.languages)) continue
@@ -46,7 +50,28 @@ internal object Selection {
             val entries = (listOf(item.file.location.toInt()) + item.file.additionalLocations).map { setup.dataEntries[it] }
             InnoSetupInstaller.Member(item.path, entries.sumOf { it.uncompressedSize }, entries, item.file.checksum)
         }
-        return members to directories.values.toList()
+        // Shortcuts to files in `{app}` it names: one whose path its script computes (`{code:…}`) is to no file known here.
+        val shortcuts = setup.icons.filter { matches(language, it.languages) }.mapNotNull { icon ->
+            val target = icon.filename.takeIf(::namesOnlyApp)?.let(::appPath)?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            val folder = icon.workingDir.takeIf { it.isNotEmpty() && namesOnlyApp(it) }?.let { appPath(it) }
+            val from = folder ?: target.substringBeforeLast('/', "")
+            InnoSetupInstaller.Shortcut(icon.name, target, appInArguments(icon.parameters, from), folder)
+        }
+        return Selected(members, directories.values.toList(), shortcuts)
+    }
+
+    /** Whether [path] is in `{app}` and names no other constant (`{{` is a brace). */
+    private fun namesOnlyApp(path: String) =
+        path.startsWith("{app}", true) && '{' !in path.substring(5).replace("{{", "")
+
+    /**
+     * A shortcut's [parameters] with `{app}` (the program's folder) written as a path from [folder],
+     * where the shortcut starts, and `{{` as the brace it stands for; other constants stay as written.
+     */
+    private fun appInArguments(parameters: String, folder: String): String {
+        val up = folder.split('/').filter { it.isNotEmpty() }.joinToString("\\") { ".." }.ifEmpty { "." }
+        // Android's regex engine (ICU) rejects an unescaped `}`, which the JVM's takes as a literal.
+        return Regex("(?i)\\{\\{|\\{app\\}").replace(parameters) { if (it.value == "{{") "{" else up }
     }
 
     /** Whether a file of [language] (empty [expression]: of every language) is installed. */

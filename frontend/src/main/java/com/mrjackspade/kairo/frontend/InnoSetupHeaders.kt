@@ -41,9 +41,16 @@ internal class FileEntry(var destination: String, var components: String, val ta
 
 internal class DirectoryEntry(val name: String, val languages: String, val deleteAfterInstall: Boolean)
 
+/** A shortcut the setup makes ([Icons]): its name, the file it starts, its parameters, its working folder and language condition. */
+internal class IconEntry(val name: String, val filename: String, val parameters: String, val workingDir: String, val languages: String)
+
 /** The setup data read: what InnoSetupInstaller needs of its header and entries. */
 internal class Setup(
     val version: Int,
+    /** The program's name (AppName), as written: it can hold constants (`{cm:…}`; `{{` is a brace). */
+    val appName: String,
+    /** The folder it installs to by default (DefaultDirName), as written, such as `{sd}\GOG Games\Darklands`. */
+    val defaultDirName: String,
     val baseFilename: String,
     val slicesPerDisk: Int,
     /** The publisher, its site, its support site and its updates site, as GOG's installers name GOG. */
@@ -51,6 +58,7 @@ internal class Setup(
     val languageNames: MutableList<String>,
     val directories: List<DirectoryEntry>,
     val files: List<FileEntry>,
+    val icons: List<IconEntry>,
     val dataEntries: List<DataEntry>
 ) {
     companion object {
@@ -133,6 +141,8 @@ internal class Setup(
             }
             val publisherFields = header.publisherFields.map { decode(it.bytes) }
             val baseFilename = decode(header.baseFilename.bytes)
+            val appName = decode(header.appName.bytes)
+            val defaultDirName = decode(header.defaultDirName.bytes)
             entries(header.messageCount, "message") { message(languages.size) }
             entries(header.permissionCount, "permission") { binary() }
             entries(header.typeCount, "type") { type() }
@@ -140,7 +150,7 @@ internal class Setup(
             entries(header.taskCount, "task") { task() }
             val directories = entries(header.directoryCount, "directory") { directory() }
             val files = entries(header.fileCount, "file") { file() }
-            entries(header.iconCount, "icon") { icon() }
+            val icons = entries(header.iconCount, "icon") { icon() }
             entries(header.iniCount, "INI entry") { ini() }
             entries(header.registryCount, "registry entry") { registry() }
             entries(header.deleteCount, "delete entry") { delete() }
@@ -154,14 +164,14 @@ internal class Setup(
             input = block(program, second).first
             val data = entries(header.dataEntryCount, "data entry") { dataEntry(header.compression) }
             requireEnd(input, "unknown data at end of secondary header stream")
-            return Setup(version, baseFilename, header.slicesPerDisk, publisherFields,
-                languages.map { it.first }.toMutableList(), directories, files, data)
+            return Setup(version, appName, defaultDirName, baseFilename, header.slicesPerDisk, publisherFields,
+                languages.map { it.first }.toMutableList(), directories, files, icons, data)
         }
 
         private fun name(value: Int) = listOf(value ushr 24, (value ushr 16) and 0xFF, (value ushr 8) and 0xFF)
             .joinToString(".") + ((value and 0xFF).takeIf { it != 0 }?.let { ".$it" } ?: "") + if (unicode) " (u)" else ""
 
-        private class Header(val publisherFields: List<Raw>, val baseFilename: Raw, val languageCount: Int,
+        private class Header(val appName: Raw, val defaultDirName: Raw, val publisherFields: List<Raw>, val baseFilename: Raw, val languageCount: Int,
                              val messageCount: Int, val permissionCount: Int, val typeCount: Int, val componentCount: Int,
                              val taskCount: Int, val directoryCount: Int, val fileCount: Int, val dataEntryCount: Int,
                              val iconCount: Int, val iniCount: Int, val registryCount: Int, val deleteCount: Int,
@@ -169,7 +179,8 @@ internal class Setup(
                              val slicesPerDisk: Int, val compression: Compression, val encryptionUsed: Boolean)
 
         private fun header(): Header {
-            binary(); binary() // app name, versioned name
+            val appName = Raw(binary())
+            binary() // versioned name
             binary() // app ID
             binary() // copyright
             val publisher = Raw(binary())
@@ -178,7 +189,8 @@ internal class Setup(
             val supportUrl = Raw(binary())
             val updatesUrl = Raw(binary())
             binary() // app version
-            binary(); binary() // default dir name, default group name
+            val defaultDirName = Raw(binary())
+            binary() // default group name
             val baseFilename = Raw(binary())
             if (!at(5, 2, 5)) { binary(); binary(); binary() } // license, info before, info after
             binary(); binary(); binary() // uninstall files dir, uninstall name, uninstall icon
@@ -269,7 +281,8 @@ internal class Setup(
             if (at(6, 3, 0)) options += "UninstallLogging"
             val set = flagReader(options.size)
             val encryptionUsed = set and (1L shl options.indexOf("EncryptionUsed")) != 0L
-            return Header(listOf(publisher, publisherUrl, supportUrl, updatesUrl), baseFilename, languageCount, messageCount,
+            return Header(appName, defaultDirName, listOf(publisher, publisherUrl, supportUrl, updatesUrl), baseFilename,
+                languageCount, messageCount,
                 permissionCount, typeCount, componentCount, taskCount, directoryCount, fileCount, dataEntryCount, iconCount,
                 iniCount, registryCount, deleteCount, uninstallDeleteCount, runCount, uninstallRunCount, slicesPerDisk,
                 method, encryptionUsed)
@@ -277,7 +290,8 @@ internal class Setup(
 
         /** A language: its name (decoded as Windows-1252, as innoextract's ASCII names are) and its codepage. */
         private fun language(): Pair<String, Int> {
-            val name = String(binary(), Charsets.ISO_8859_1)
+            // The name the setup's language conditions use: UTF-16 in a Unicode setup, like its other strings.
+            val name = String(binary(), if (unicode) Charsets.UTF_16LE else Charsets.ISO_8859_1)
             binary() // language name
             if (version == v(5, 5, 7, 1)) binary()
             binary(); binary(); binary(); binary() // dialog, title, welcome and copyright fonts
@@ -361,9 +375,13 @@ internal class Setup(
                 conditions.afterInstall, conditions.beforeInstall, location, options, type == 1)
         }
 
-        private fun icon() {
-            repeat(6) { binary() } // name, filename, parameters, working dir, icon file, comment
-            conditions()
+        private fun icon(): IconEntry {
+            val name = text()
+            val filename = text()
+            val parameters = text()
+            val workingDir = text()
+            binary(); binary() // icon file, comment
+            val conditions = conditions()
             if (at(5, 3, 5)) binary() // app user model ID
             if (at(6, 1, 0)) bytes(16) // toast activator CLSID
             winver()
@@ -376,6 +394,7 @@ internal class Setup(
             if (at(5, 5, 0)) count++
             if (at(6, 1, 0)) count++
             flagReader(count)
+            return IconEntry(name, filename, parameters, workingDir, conditions.languages)
         }
 
         private fun ini() {
